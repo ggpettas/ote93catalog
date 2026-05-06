@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="el">
+
+<head>
+    <meta charset="UTF-8">
+    <title>Τηλεφωνικός Κατάλογος ΟΤΕ 1993</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            margin: 20px;
+            background: #f8fafc;
+            color: #111827;
+        }
+
+        h2 {
+            margin-top: 0;
+            margin-bottom: 12px;
+        }
+
+        .toolbar {
+            position: sticky;
+            top: 0;
+            z-index: 10;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin-bottom: 12px;
+            padding: 10px 0;
+            background: #f8fafc;
+            flex-wrap: wrap;
+        }
+
+        .toolbar button {
+            padding: 10px 16px;
+            border: none;
+            background: #1f2937;
+            color: white;
+            border-radius: 8px;
+            cursor: pointer;
+            font-weight: 600;
+            box-shadow: 0 1px 3px rgba(0, 0, 0, .15);
+        }
+
+        .toolbar button:hover {
+            background: #374151;
+        }
+
+        #pageInfo {
+            font-weight: bold;
+            color: #374151;
+        }
+
+        .hint {
+            color: #666;
+            font-size: 13px;
+            margin-bottom: 10px;
+        }
+
+        table {
+            border-collapse: collapse;
+            width: 100%;
+            font-size: 14px;
+            background: white;
+            box-shadow: 0 1px 4px rgba(0, 0, 0, .08);
+        }
+
+        th,
+        td {
+            border: 1px solid #d1d5db;
+            padding: 7px;
+            white-space: nowrap;
+        }
+
+        th {
+            background: #eef2f7;
+            position: sticky;
+            top: 58px;
+            z-index: 5;
+        }
+
+        tbody tr:nth-child(even) {
+            background: #fafafa;
+        }
+
+        tbody tr:hover {
+            background: #eef6ff;
+        }
+
+        input {
+            width: 95%;
+            box-sizing: border-box;
+            padding: 6px;
+            border: 1px solid #bbb;
+            border-radius: 6px;
+            margin-top: 4px;
+        }
+
+        input:focus {
+            outline: none;
+            border-color: #2563eb;
+            box-shadow: 0 0 0 2px rgba(37, 99, 235, .15);
+        }
+
+        a {
+            color: #2563eb;
+            text-decoration: none;
+        }
+
+        a:hover {
+            text-decoration: underline;
+        }
+    </style>
+</head>
+
+<body>
+
+    <h2 id="title"></h2>
+
+    <div class="toolbar">
+        <button onclick="window.location.href='/'">🏠 Αρχική</button>
+        <button onclick="searchNow()">🔍 Αναζήτηση</button>
+        <button onclick="clearFilters()">❌ Καθαρισμός</button>
+        <button onclick="prevPage()">⬅ Προηγούμενη</button>
+        <span id="pageInfo"></span>
+        <button onclick="nextPage()">Επόμενη ➡</button>
+    </div>
+    <div class="hint">Γράψε φίλτρα και πάτησε Enter ή Αναζήτηση. Με Esc καθαρίζουν τα φίλτρα.</div>
+
+    <table>
+        <thead>
+            <tr id="headerRow"></tr>
+        </thead>
+        <tbody id="tbody"></tbody>
+    </table>
+
+    <script>
+        const catalogs = {
+            epar: {
+                title: "Τηλεφωνικός Κατάλογος Επαρχία ΟΤΕ 1993",
+                api: "/api/search",
+                columns: [
+                    ["AREA", "ΠΕΡΙΟΧΗ"],
+                    ["TELNUM", "ΤΗΛΕΦΩΝΟ"],
+                    ["EPON", "ΕΠΩΝΥΜΟ"],
+                    ["FONOM", "ΠΑΤΡΩΝΥΜΟ"],
+                    ["ONOM", "ΟΝΟΜΑ"],
+                    ["BERUF", "ΕΠΑΓΓΕΛΜΑ"],
+                    ["PERIOCHI", "ΔΙΕΥΘΥΝΣΗ"]
+                ],
+                mapsQuery(row) {
+                    return `${row.PERIOCHI || ""} ${row.AREA || ""} Ελλάδα`;
+                }
+            },
+            athens: {
+                title: "Τηλεφωνικός Κατάλογος Αθήνα 1993",
+                api: "/api/athens",
+                columns: [
+                    ["TELNUM", "ΤΗΛΕΦΩΝΟ"],
+                    ["EPON", "ΕΠΩΝΥΜΟ"],
+                    ["FONOM", "ΠΑΤΡΩΝΥΜΟ"],
+                    ["ONOM", "ΟΝΟΜΑ"],
+                    ["BERUF", "ΕΠΑΓΓΕΛΜΑ"],
+                    ["PERIOCHI", "ΔΙΕΥΘΥΝΣΗ"]
+                ],
+                mapsQuery(row) {
+                    return `${row.PERIOCHI || ""} Αθήνα Ελλάδα`;
+                }
+            }
+        };
+
+        const urlParams = new URLSearchParams(window.location.search);
+        const type = urlParams.get("type") || "epar";
+        const catalog = catalogs[type] || catalogs.epar;
+        const areaCodeMap = {};
+
+        let page = 1;
+        let hasNextPage = true;
+        let inputs = [];
+
+        document.title = catalog.title;
+        document.getElementById("title").textContent = catalog.title;
+
+        createHeaders();
+        setupInputs();
+        loadData();
+        loadAreaCodes();
+
+        function createHeaders() {
+            const headerRow = document.getElementById("headerRow");
+
+            headerRow.innerHTML = catalog.columns.map(([key, label]) => `
+                <th>${escapeHtml(label)}<br>
+                    <input data-col="${escapeHtml(key)}" ${key === "AREA" ? 'list="areaCodes"' : ""} placeholder="Enter για αναζήτηση">
+                    ${key === "AREA" ? '<datalist id="areaCodes"></datalist>' : ""}
+                </th>
+            `).join("");
+        }
+
+        function setupInputs() {
+            inputs = Array.from(document.querySelectorAll("thead input"));
+
+            inputs.forEach(input => {
+                input.addEventListener("keydown", (e) => {
+                    if (e.key === "Enter") {
+                        page = 1;
+                        loadData();
+                    }
+
+                    if (e.key === "Escape") {
+                        clearFilters();
+                    }
+                });
+            });
+        }
+
+        function clearFilters() {
+            inputs.forEach(input => {
+                input.value = "";
+            });
+
+            page = 1;
+            loadData();
+        }
+
+        function searchNow() {
+            page = 1;
+            loadData();
+        }
+
+        async function loadData() {
+            const params = new URLSearchParams();
+            params.set("page", page);
+            params.set("limit", 100);
+
+            inputs.forEach(input => {
+                if (input.value.trim()) {
+                    let value = input.value.trim();
+
+                    if (input.dataset.col === "AREA") {
+                        value = extractAreaCode(value);
+                    }
+
+                    params.set(input.dataset.col, value);
+                }
+            });
+
+            const res = await fetch(catalog.api + "?" + params.toString());
+            const data = await res.json();
+
+            hasNextPage = data.hasNextPage ?? data.rows.length === 100;
+
+            renderRows(data.rows || []);
+
+            document.getElementById("pageInfo").textContent =
+                `Σελίδα ${page} — ${(data.rows || []).length} εγγραφές`;
+        }
+
+        function renderRows(rows) {
+            const tbody = document.getElementById("tbody");
+            tbody.innerHTML = "";
+
+            for (const row of rows) {
+                const tr = document.createElement("tr");
+
+                tr.innerHTML = catalog.columns.map(([key]) => {
+                    if (key === "PERIOCHI") {
+                        const mapsUrl =
+                            "https://www.google.com/maps/search/?api=1&query=" +
+                            encodeURIComponent(
+                                [
+                                    row.PERIOCHI,
+                                    type === "athens" ? "Αθήνα" : "",
+                                    "Ελλάδα"
+                                ]
+                                    .filter(Boolean)
+                                    .join(" ")
+                            );
+                        return `
+                            <td>
+                                <a href="${mapsUrl}" target="_blank">
+                                    ${escapeHtml(row.PERIOCHI)}
+                                </a>
+                            </td>
+                        `;
+                    }
+
+                    if (key === "AREA") {
+                        const code = String(row.AREA || "").trim();
+                        const names = areaCodeMap[code] || [];
+                        const tooltip = names.join(", ");
+
+                        return `
+        <td title="${escapeHtml(tooltip)}">
+            ${escapeHtml(code)}
+        </td>
+    `;
+                    }
+
+                    return `<td>${escapeHtml(row[key])}</td>`;
+                }).join("");
+
+                tbody.appendChild(tr);
+            }
+        }
+
+        function prevPage() {
+            if (page > 1) {
+                page--;
+                loadData();
+            }
+        }
+
+        function nextPage() {
+            if (hasNextPage) {
+                page++;
+                loadData();
+            }
+        }
+
+        function extractAreaCode(value) {
+            const match = String(value || "").match(/^\s*(\d+)/);
+            return match ? match[1] : value;
+        }
+
+        async function loadAreaCodes() {
+            const datalist = document.getElementById("areaCodes");
+
+            const res = await fetch("/api/area-codes");
+            const rows = await res.json();
+
+            if (datalist) {
+                datalist.innerHTML = "";
+            }
+
+            for (const row of rows) {
+                const code = String(row.XAK || "").trim();
+                const name = String(row.POLH || "").trim();
+
+                if (!code || !name) continue;
+
+                if (!areaCodeMap[code]) {
+                    areaCodeMap[code] = [];
+                }
+
+                if (!areaCodeMap[code].includes(name)) {
+                    areaCodeMap[code].push(name);
+                }
+
+                if (datalist) {
+                    const option = document.createElement("option");
+                    option.value = `${code} - ${name}`;
+                    datalist.appendChild(option);
+                }
+            }
+        }
+
+        function escapeHtml(value) {
+            if (value == null) return "";
+            return String(value)
+                .replaceAll("&", "&amp;")
+                .replaceAll("<", "&lt;")
+                .replaceAll(">", "&gt;")
+                .replaceAll('"', "&quot;")
+                .replaceAll("'", "&#039;");
+        }
+    </script>
+
+</body>
+
+</html>
